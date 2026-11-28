@@ -29,6 +29,8 @@ import TrackOrder from './components/pages/TrackOrder'
 import ProductDetailPage from './components/pages/ProductDetail'
 import OffersPage from './components/pages/OffersPage'
 import ContactPage from './components/pages/ContactPage'
+import PaymentSuccessPage from './components/pages/PaymentSuccessPage'
+import PaymentFailurePage from './components/pages/PaymentFailurePage'
 import type { Product, AlertData } from './types'
 
 const App = () => {
@@ -73,6 +75,8 @@ const App = () => {
             <CheckoutPage products={products} />
           </ProtectedRoute>
         } />
+        <Route path="/payment/success" element={<PaymentSuccessPage />} />
+        <Route path="/payment/failure" element={<PaymentFailurePage />} />
         <Route path="/track-order" element={
           <ProtectedRoute>
             <TrackOrder />

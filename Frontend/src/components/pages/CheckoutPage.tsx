@@ -6,6 +6,7 @@ import { CartContext } from '../context/CartContext'
 import { useOffers } from '../context/OffersContext'
 import { computeCartPricing } from '../../utils/pricing'
 import { getImageUrl } from '../../utils/imageUtils'
+import { getErrorMessage } from '../../utils/errorUtils'
 import { FiArrowLeft, FiMapPin, FiPackage, FiCheckCircle, FiShoppingBag, FiSmartphone, FiCreditCard, FiTruck, FiTag } from 'react-icons/fi'
 import type { IconType } from 'react-icons'
 import type { Product } from '../../types'
@@ -131,6 +132,34 @@ interface CheckoutItem {
   subtotal: number
 }
 
+interface EsewaInitResponse {
+  transactionUuid: string
+  paymentUrl: string
+  fields: Record<string, string>
+}
+
+const ESEWA_TRANSACTION_KEY = 'esewa_transaction_uuid'
+
+// Builds a hidden form and POSTs it to eSewa. The signature/amount are
+// generated server-side, so the browser only forwards the signed fields.
+const submitEsewaForm = (paymentUrl: string, fields: Record<string, string>) => {
+  const form = document.createElement('form')
+  form.method = 'POST'
+  form.action = paymentUrl
+  form.style.display = 'none'
+
+  Object.entries(fields).forEach(([name, value]) => {
+    const input = document.createElement('input')
+    input.type = 'hidden'
+    input.name = name
+    input.value = value
+    form.appendChild(input)
+  })
+
+  document.body.appendChild(form)
+  form.submit()
+}
+
 // ── Main Checkout ───────────────────────────────────────────────
 const CheckoutPage = ({ products: _products }: { products: Product[] }) => {
   const navigate = useNavigate()
@@ -213,6 +242,27 @@ const CheckoutPage = ({ products: _products }: { products: Product[] }) => {
     try {
       const shippingAddress = buildShippingAddress()
 
+      // eSewa: create a pending payment intent server-side, then redirect to
+      // eSewa. No order is created here — it is only created after the
+      // backend verifies a COMPLETE transaction on the success page.
+      if (paymentMethod === 'esewa') {
+        const res = await axios.post<EsewaInitResponse>(
+          `${import.meta.env.VITE_API_URL}/payments/esewa/initiate`,
+          {
+            items: items.map(item => ({
+              productId: item.id,
+              quantity: item.quantity,
+            })),
+            shippingAddress,
+          },
+          { withCredentials: true }
+        )
+
+        sessionStorage.setItem(ESEWA_TRANSACTION_KEY, res.data.transactionUuid)
+        submitEsewaForm(res.data.paymentUrl, res.data.fields)
+        return
+      }
+
       await axios.post(
         `${import.meta.env.VITE_API_URL}/orders/`,
         {
@@ -240,7 +290,9 @@ const CheckoutPage = ({ products: _products }: { products: Product[] }) => {
       setStep(3)
     } catch (err) {
       console.error('Order error:', err)
-      alert('Something went wrong placing your order. Please try again.')
+      setPaymentError(
+        getErrorMessage(err, 'Something went wrong placing your order. Please try again.')
+      )
     } finally {
       setPlacing(false)
     }
@@ -408,7 +460,9 @@ const CheckoutPage = ({ products: _products }: { products: Product[] }) => {
                   ) : (
                     <>
                       <FiCheckCircle className='w-5 h-5' />
-                      Place Order · Rs. {totalPrice.toLocaleString()}
+                      {paymentMethod === 'esewa'
+                        ? `Pay with eSewa · Rs. ${totalPrice.toLocaleString()}`
+                        : `Place Order · Rs. ${totalPrice.toLocaleString()}`}
                     </>
                   )}
                 </button>
