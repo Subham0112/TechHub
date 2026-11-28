@@ -22,9 +22,10 @@ model User {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  cart    Cart?
-  orders  Order[]
-  reviews Review[]
+  cart           Cart?
+  orders         Order[]
+  reviews        Review[]
+  paymentIntents PaymentIntent[]
 }
 
 model Product {
@@ -81,6 +82,28 @@ model Order {
   orderStatus     String      @default("pending")
   paymentMethod   String
   paymentStatus   String      @default("unpaid")
+
+  paymentIntent PaymentIntent?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+// Tracks an eSewa payment attempt. An Order is only created after eSewa
+// confirms the transaction as COMPLETE, so abandoned/failed attempts never
+// become orders.
+model PaymentIntent {
+  id              Int      @id @default(autoincrement())
+  transactionUuid String   @unique
+  userId          Int
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  amount          Float
+  discount        Float    @default(0)
+  items           Json
+  shippingAddress String
+  status          String   @default("pending")
+  orderId         Int?     @unique
+  order           Order?   @relation(fields: [orderId], references: [id], onDelete: SetNull)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

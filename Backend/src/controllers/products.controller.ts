@@ -297,6 +297,13 @@ const createOrder = async (req: Request, res: Response) => {
     if (!paymentMethod) {
       return res.status(400).json({ message: "Payment method is required" });
     }
+    // eSewa orders may only be created by the verified payment flow
+    // (POST /api/payments/esewa/verify) so an unpaid order cannot be forged.
+    if (paymentMethod === "esewa") {
+      return res.status(400).json({
+        message: "Please complete the eSewa payment to place this order",
+      });
+    }
     if (!shippingAddress || !String(shippingAddress).trim()) {
       return res.status(400).json({ message: "Shipping address is required" });
     }

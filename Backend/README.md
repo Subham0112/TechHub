@@ -15,7 +15,7 @@ Node.js + Express + **Prisma (PostgreSQL)** REST API for the TechHub e-commerce 
 ```bash
 npm install
 npx prisma generate        # after schema changes (client → generated/prisma, gitignored)
-npx prisma db push         # sync DB schema (dev; no migrations yet)
+npx prisma migrate deploy  # apply pending migrations (or `db push` for local dev)
 npm run seed:admin         # create/update the admin user
 npm run dev                # tsx watch app.ts
 npm run typecheck          # tsc --noEmit
@@ -32,6 +32,11 @@ npm run typecheck          # tsc --noEmit
 | `SUPABASE_KEY` | Supabase API key (use a service role key for server uploads/deletes) |
 | `SUPABASE_BUCKET` | Storage bucket name (default `products`, must be public) |
 | `ADMIN_NAME/PHONE/EMAIL/PASSWORD/ADDRESS` | values used by `seed:admin` |
+| `ESEWA_ENV` | `test` (default) or `production` |
+| `ESEWA_PRODUCT_CODE` | eSewa merchant code (`EPAYTEST` in test) |
+| `ESEWA_SECRET_KEY` | eSewa HMAC secret (server-only; never expose to the frontend) |
+| `ESEWA_SUCCESS_URL` / `ESEWA_FAILURE_URL` | optional redirect overrides (default `<frontend>/payment/success|failure`) |
+| `ESEWA_FORM_URL` / `ESEWA_STATUS_URL` | optional gateway URL overrides |
 
 ## Architecture
 
@@ -73,6 +78,9 @@ src/
 | POST/GET | `/api/orders` | user | create order / list own orders (admin: all) |
 | GET | `/api/orders/:id` | user | |
 | PUT | `/api/orders/:id` | admin | `{ orderStatus?, paymentStatus? }` |
+| POST | `/api/payments/esewa/initiate` | user | `{ items, shippingAddress }` → signed eSewa form fields |
+| POST | `/api/payments/esewa/verify` | user | `{ data }` → verifies with eSewa, creates paid order |
+| POST | `/api/payments/esewa/cancel` | user | `{ transactionUuid }` → cancels a pending intent |
 | GET | `/api/admin/stats` | admin | `?days=7\|30\|90` (default 30) |
 | GET | `/api/admin/users` | admin | customers + orderCount/totalSpent |
 
@@ -93,6 +101,30 @@ The frontend expects the old Mongoose shapes. Controllers keep this by:
 - returning `_id` (stringified numeric `id`) alongside `id`
 - populating `userId` and `order/cart item.productId` as objects
 - order `_id` is a string (frontend does `_id.slice(-8)` for display)
+
+## eSewa ePay v2
+
+The eSewa flow is intentionally split so an order is **never** created until the
+payment is confirmed:
+
+1. Checkout calls `POST /api/payments/esewa/initiate`. The backend validates the
+   items against the database, recomputes the price, creates a `PaymentIntent`
+   (status `pending`) and returns signed form fields. The secret key and
+   signature are generated server-side; the client cannot change the amount.
+2. The browser POSTs those fields to eSewa.
+3. eSewa redirects to `/payment/success?data=...`. The success page sends `data`
+   to `POST /api/payments/esewa/verify`, which:
+   - verifies eSewa's response signature,
+   - calls eSewa's transaction status API and requires `COMPLETE`,
+   - matches the amount/transaction UUID to the pending intent,
+   - only then creates the `Order` with `paymentStatus: "paid"` (in a transaction
+     that also decrements stock) and marks the intent `completed`.
+4. A failed/cancelled payment goes to `/payment/failure` and no order is created.
+
+`PaymentIntent.transactionUuid` is unique, so repeated verification of the same
+payment returns the already-created order instead of creating duplicates.
+Abandoned intents stay `pending`; run the `add_payment_intent` migration before
+using the feature (`npx prisma migrate deploy`).
 
 ## Uploads
 
@@ -129,5 +161,5 @@ bucket must exist and be public (or served via signed URLs if made private).
 
 ## Known Gaps
 
-- No Prisma migrations yet — schema is synced with `prisma db push`
 - No automated tests; smoke-tested manually (register/login/products/cart/orders/stats)
+- Khalti checkout still uses the old direct-order path; only eSewa is verified online
